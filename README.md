@@ -95,6 +95,10 @@ export MCP_TRANSPORT="http"
 | `BOOKSTACK_TIMEOUT` | `30000` | BookStack request timeout in milliseconds. |
 | `SERVER_PORT` | `3000` | Port the HTTP transport listens on. Ignored in stdio mode. |
 | `HTTP_BODY_LIMIT` | `73400320` (70 MiB) | Maximum accepted `POST /message` body, in bytes. Sized for the largest inline base64 upload the image/attachment tools advertise (50,000 KB). Express's own default is ~100 KB, which would reject real uploads with a `413`. Lower it if untrusted callers can reach the port. |
+| `UPLOAD_PUBLIC_URL` | _(none)_ | Public origin that reaches this server's `/.mcp-upload/` route, e.g. `https://bookstack.example.com`. Together with `UPLOAD_SIGNING_KEY` it enables [upload URLs](#upload-urls). HTTP mode only. |
+| `UPLOAD_SIGNING_KEY` | _(none)_ | Secret that signs upload URLs, at least 32 characters. Generate with `openssl rand -hex 32`. |
+| `UPLOAD_URL_TTL_SECONDS` | `300` | How long an upload URL is valid. |
+| `UPLOAD_MAX_BYTES` | `51200000` (50,000 KB) | Largest file an upload URL accepts. |
 | `SERVER_NAME` | `bookstack-mcp-server` | Server name reported over MCP and by `GET /`. |
 | `SERVER_VERSION` | the package's own version | Version reported over MCP `initialize`, by `GET /`, and by `bookstack_server_info`. Defaults to `package.json#version`; leave it unset unless you deliberately want a different value. |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `60` | Outbound rate limit toward BookStack. |
@@ -122,7 +126,8 @@ The transport is chosen at startup from `MCP_TRANSPORT`:
 
 ### HTTP endpoints
 
-When running in HTTP mode the server exposes exactly three endpoints. Any other
+When running in HTTP mode the server exposes exactly three endpoints, plus
+`PUT /.mcp-upload/<token>` when [upload URLs](#upload-urls) are enabled. Any other
 path returns a JSON `404` listing the valid ones.
 
 | Method & path | Purpose | Status codes |
@@ -136,6 +141,21 @@ path returns a JSON `404` listing the valid ones.
 permanent-delete and user/role operations, so the HTTP transport refuses to start
 without a secret configured. The startup error names the exact variable to set; the
 `stdio` transport has no network surface and needs none.
+
+#### Upload URLs
+
+Inline base64 only works for tiny files, because the model has to write every byte into
+the tool call. With `UPLOAD_PUBLIC_URL` and `UPLOAD_SIGNING_KEY` set, the server offers one
+more tool, `bookstack_uploads_create_url`. It returns a signed URL and a ready
+`curl -T` command, and the client PUTs the raw file to it. Images go to the gallery,
+everything else (PDFs, archives, ...) becomes a page attachment; the response contains the
+Markdown to embed or link the file.
+
+A URL works once, expires after `UPLOAD_URL_TTL_SECONDS`, and is bound to one page and
+filename. The route needs no bearer token, so only `/.mcp-upload/` has to be public and
+`/message` can stay private. The tool is not offered to requests that send
+`x-bookstack-url` or `x-bookstack-token`, since uploads use the server's own BookStack
+credential. Used URLs are remembered in memory, so run a single instance.
 
 **Check the server is up:**
 

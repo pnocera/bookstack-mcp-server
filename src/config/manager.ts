@@ -119,6 +119,9 @@ export type Config = z.infer<typeof ConfigSchema>;
  */
 export const DEFAULT_HTTP_BODY_LIMIT_BYTES = 70 * 1024 * 1024; // 73,400,320
 
+/** Default ceiling for one file sent to an upload URL: BookStack's own 50000 KB limit. */
+export const DEFAULT_UPLOAD_MAX_BYTES = 50_000 * 1024;
+
 /**
  * Settings that exist only for the HTTP transport.
  *
@@ -146,9 +149,34 @@ export const HttpTransportConfigSchema = z.object({
    * outbound credential this server spends on the caller's behalf.
    */
   authToken: z.string().min(1).optional(),
+  /**
+   * Single-use upload URLs (see ../utils/upload-links). Off unless both
+   * UPLOAD_PUBLIC_URL and UPLOAD_SIGNING_KEY are set.
+   */
+  uploadLinks: z
+    .object({
+      publicUrl: z
+        .url({ protocol: /^https?$/, error: 'UPLOAD_PUBLIC_URL must be an http(s) URL' })
+        .transform((url) => url.replace(/\/+$/, '')),
+      signingKey: z
+        .string({ error: 'UPLOAD_SIGNING_KEY is required when UPLOAD_PUBLIC_URL is set' })
+        .min(32, 'UPLOAD_SIGNING_KEY must be at least 32 characters'),
+      ttlSeconds: z
+        .number({ error: 'UPLOAD_URL_TTL_SECONDS must be a positive integer' })
+        .int()
+        .positive()
+        .default(300),
+      maxBytes: z
+        .number({ error: 'UPLOAD_MAX_BYTES must be a byte count (a positive integer)' })
+        .int()
+        .positive()
+        .default(DEFAULT_UPLOAD_MAX_BYTES),
+    })
+    .optional(),
 });
 
 export type HttpTransportConfig = z.infer<typeof HttpTransportConfigSchema>;
+export type UploadLinksConfig = NonNullable<HttpTransportConfig['uploadLinks']>;
 
 /** The subset of `process.env` this module reads; injectable so it can be tested. */
 export type EnvSource = Record<string, string | undefined>;
@@ -216,10 +244,22 @@ function formatZodIssues(error: z.ZodError): string[] {
  * callers (and tests) can resolve it without touching the process-wide singleton.
  */
 export function loadHttpTransportConfig(env: EnvSource = process.env): HttpTransportConfig {
+  const publicUrl = envString(env.UPLOAD_PUBLIC_URL);
+  const signingKey = envString(env.UPLOAD_SIGNING_KEY);
   try {
     return HttpTransportConfigSchema.parse({
       bodyLimitBytes: envNumber(env.HTTP_BODY_LIMIT),
       authToken: envString(env.MCP_AUTH_TOKEN),
+      // One without the other is a mistake to report, not a feature to leave off silently.
+      uploadLinks:
+        publicUrl || signingKey
+          ? {
+              publicUrl,
+              signingKey,
+              ttlSeconds: envNumber(env.UPLOAD_URL_TTL_SECONDS),
+              maxBytes: envNumber(env.UPLOAD_MAX_BYTES),
+            }
+          : undefined,
     });
   } catch (error) {
     if (error instanceof z.ZodError) {

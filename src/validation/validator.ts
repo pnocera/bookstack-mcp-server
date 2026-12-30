@@ -777,6 +777,21 @@ const ValidationSchemas = {
       }
     }),
 
+  uploadUrlCreate: z.strictObject({
+    uploaded_to: entityId,
+    filename: z
+      .string()
+      .min(1)
+      .max(180)
+      .regex(
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is refused
+        /^[^/\\\u0000-\u001f]+\.[A-Za-z0-9]+$/,
+        'Must be a plain filename with an extension, such as "manual.pdf"'
+      ),
+    name: z.string().min(1).max(180).optional(),
+    kind: z.enum(['image', 'attachment']).optional(),
+  }),
+
   // Images
   // BookStack matches every `filter[field]` with `=` unless an operator suffix is
   // given, so each of these is an exact match rather than a substring search. A
