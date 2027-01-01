@@ -588,6 +588,10 @@ export class ServerInfoTools {
           'bookstack_attachments_read',
           'bookstack_attachments_update',
           'bookstack_attachments_delete',
+          // Registered only when upload links are configured.
+          ...(this.toolsMap.has('bookstack_uploads_create_url')
+            ? ['bookstack_uploads_create_url']
+            : []),
         ],
         use_cases: ['Attach files to pages', 'Manage external links'],
       },

@@ -23,6 +23,7 @@ import {
   ConfigManager,
   type HttpTransportConfig,
   loadHttpTransportConfig,
+  type UploadLinksConfig,
 } from './config/manager';
 import { BookResources } from './resources/books';
 import { ChapterResources } from './resources/chapters';
@@ -43,11 +44,13 @@ import { SearchTools } from './tools/search';
 import { ServerInfoTools } from './tools/server-info';
 import { ShelfTools } from './tools/shelves';
 import { SystemTools } from './tools/system';
+import { UploadTools } from './tools/uploads';
 import { UserTools } from './tools/users';
 import type { MCPResource, MCPSchemaNode, MCPTool } from './types';
 import { ErrorHandler } from './utils/errors';
 import { Logger, registerSafeNames } from './utils/logger';
 import { canonicalBaseUrl, describeBaseUrl } from './utils/rateLimit';
+import { registerUploadRoute } from './utils/upload-links';
 import { ValidationHandler } from './validation/validator';
 
 /**
@@ -135,7 +138,7 @@ export class BookStackMCPServer {
   private tools: Map<string, MCPTool> = new Map();
   private resources: Map<string, MCPResource> = new Map();
 
-  constructor(configOverrides?: Partial<Config>) {
+  constructor(configOverrides?: Partial<Config>, uploadLinks?: UploadLinksConfig) {
     const baseConfig = ConfigManager.getInstance().getConfig();
 
     // Merge overrides
@@ -167,7 +170,7 @@ export class BookStackMCPServer {
       }
     );
 
-    this.setupTools();
+    this.setupTools(uploadLinks);
     this.setupResources();
     this.registerLogVocabulary();
     this.setupHandlers();
@@ -213,7 +216,7 @@ export class BookStackMCPServer {
   /**
    * Setup all tools for BookStack API endpoints
    */
-  private setupTools(): void {
+  private setupTools(uploadLinks?: UploadLinksConfig): void {
     const toolClasses = [
       new BookTools(this.client, this.validator, this.logger),
       new PageTools(this.client, this.validator, this.logger),
@@ -228,6 +231,9 @@ export class BookStackMCPServer {
       new PermissionTools(this.client, this.validator, this.logger),
       new AuditTools(this.client, this.validator, this.logger),
       new SystemTools(this.client, this.validator, this.logger),
+      ...(uploadLinks
+        ? [new UploadTools(this.client, this.validator, this.logger, uploadLinks)]
+        : []),
       new ServerInfoTools(this.logger, this.tools, this.resources),
     ];
 
@@ -885,6 +891,17 @@ export function createHttpApp(options: HttpAppOptions): express.Express {
     }
   });
 
+  if (http.uploadLinks) {
+    const logger = Logger.getInstance();
+    registerUploadRoute(
+      app,
+      http.uploadLinks,
+      new BookStackClient(config, logger, new ErrorHandler(logger)),
+      canonicalBaseUrl(config.bookstack.baseUrl).replace(/\/api$/, ''),
+      logger
+    );
+  }
+
   app.post(
     '/message',
     // Order is load-bearing. Authentication runs before express.json() below, so an
@@ -913,7 +930,13 @@ export function createHttpApp(options: HttpAppOptions): express.Express {
           },
         };
 
-        const server = new BookStackMCPServer(configOverrides);
+        // An upload URL spends this server's own BookStack credential. A caller that brought
+        // its own must not be able to mint one, or it would borrow the server's permissions.
+        const usesServerCredential = !bookstackUrl && !bookstackToken;
+        const server = new BookStackMCPServer(
+          configOverrides,
+          usesServerCredential ? http.uploadLinks : undefined
+        );
         // Omitting `sessionIdGenerator` selects the SDK's stateless mode, which is exactly
         // what passing it as `undefined` did; `exactOptionalPropertyTypes` forbids the
         // explicit-undefined form since the option is declared as `sessionIdGenerator?: () => string`.

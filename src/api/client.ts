@@ -762,7 +762,8 @@ export class BookStackClient implements BookStackAPIClient {
     method: 'POST' | 'PUT',
     url: string,
     params: UploadParams,
-    fileField: string
+    fileField: string,
+    filename?: string
   ): Promise<T> {
     const form = new FormData();
 
@@ -785,7 +786,11 @@ export class BookStackClient implements BookStackAPIClient {
       if (key === fileField) {
         if (bytes) {
           // Base64 is decoded to raw binary; BookStack expects real file bytes.
-          form.append(key, new Blob([new Uint8Array(bytes)]), uploadFilename(params, key, bytes));
+          form.append(
+            key,
+            new Blob([new Uint8Array(bytes)]),
+            filename ?? uploadFilename(params, key, bytes)
+          );
         }
         continue;
       }
@@ -1130,6 +1135,21 @@ export class BookStackClient implements BookStackAPIClient {
     return this.uploadFile<Attachment>('POST', '/attachments', fields, 'file');
   }
 
+  /** Attach raw bytes under an explicit filename, for uploads that arrive over HTTP. */
+  async uploadAttachmentBytes(
+    target: { uploaded_to: number; name: string },
+    filename: string,
+    bytes: Buffer
+  ): Promise<Attachment> {
+    const fields: UploadParams = { ...target, file: bytes };
+    return this.uploadFile<Attachment>('POST', '/attachments', fields, 'file', filename);
+  }
+
+  /** The stored file of an attachment, as BookStack serves it. */
+  async downloadAttachmentBytes(id: number): Promise<Buffer> {
+    return Buffer.from((await this.getAttachment(id)).content, 'base64');
+  }
+
   async getAttachment(id: number): Promise<AttachmentDetail> {
     return this.request<AttachmentDetail>({
       method: 'GET',
@@ -1192,6 +1212,26 @@ export class BookStackClient implements BookStackAPIClient {
     await this.resolveLocalFile(fields, 'image');
 
     return this.uploadFile<ImageDetail>('POST', '/image-gallery', fields, 'image');
+  }
+
+  /** Add raw bytes to the gallery under an explicit filename. */
+  async uploadImageBytes(
+    target: { uploaded_to: number; name: string },
+    filename: string,
+    bytes: Buffer
+  ): Promise<ImageDetail> {
+    const fields: UploadParams = { ...target, type: 'gallery', image: bytes };
+    return this.uploadFile<ImageDetail>('POST', '/image-gallery', fields, 'image', filename);
+  }
+
+  /** The stored original of a gallery image. Older BookStack versions lack the endpoint. */
+  async downloadImageBytes(id: number): Promise<Buffer> {
+    const data = await this.request<unknown>({
+      method: 'GET',
+      url: `/image-gallery/${id}/data`,
+      responseType: 'arraybuffer',
+    });
+    return toBuffer(data);
   }
 
   async getImage(id: number): Promise<ImageDetail> {
