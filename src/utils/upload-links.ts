@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import type { BookStackClient } from '../api/client';
@@ -68,6 +68,29 @@ export function verifyUploadToken(
 function upstreamStatus(error: unknown): number | undefined {
   const data = error instanceof McpError ? (error.data as { status?: unknown }) : undefined;
   return typeof data?.status === 'number' ? data.status : undefined;
+}
+
+/**
+ * SHA-256 of the file as BookStack stored it, so a caller can compare it with the original
+ * before deleting that. Read back rather than computed from the request body, which would
+ * only prove the transfer. Null when it cannot be read back: the upload itself succeeded.
+ */
+async function storedSha256(
+  client: BookStackClient,
+  kind: UploadKind,
+  id: number,
+  logger: Logger
+): Promise<string | null> {
+  try {
+    const bytes =
+      kind === 'image'
+        ? await client.downloadImageBytes(id)
+        : await client.downloadAttachmentBytes(id);
+    return createHash('sha256').update(bytes).digest('hex');
+  } catch (error) {
+    logger.warn('Could not read the upload back for its checksum', { type: kind, id, err: error });
+    return null;
+  }
 }
 
 /** Register `PUT /.mcp-upload/:token` on the app. */
@@ -143,6 +166,7 @@ export function registerUploadRoute(
         name: grant.name,
         uploaded_to: grant.page,
         size: bytes.length,
+        sha256: await storedSha256(client, grant.kind, stored.id, logger),
       });
     } catch (error) {
       logger.error('Upload failed', { type: grant.kind, bytes: bytes.length, err: error });

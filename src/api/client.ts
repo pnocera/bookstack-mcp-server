@@ -1145,6 +1145,11 @@ export class BookStackClient implements BookStackAPIClient {
     return this.uploadFile<Attachment>('POST', '/attachments', fields, 'file', filename);
   }
 
+  /** The stored file of an attachment, as BookStack serves it. */
+  async downloadAttachmentBytes(id: number): Promise<Buffer> {
+    return Buffer.from((await this.getAttachment(id)).content, 'base64');
+  }
+
   async getAttachment(id: number): Promise<AttachmentDetail> {
     return this.request<AttachmentDetail>({
       method: 'GET',
@@ -1217,6 +1222,16 @@ export class BookStackClient implements BookStackAPIClient {
   ): Promise<ImageDetail> {
     const fields: UploadParams = { ...target, type: 'gallery', image: bytes };
     return this.uploadFile<ImageDetail>('POST', '/image-gallery', fields, 'image', filename);
+  }
+
+  /** The stored original of a gallery image. Older BookStack versions lack the endpoint. */
+  async downloadImageBytes(id: number): Promise<Buffer> {
+    const data = await this.request<unknown>({
+      method: 'GET',
+      url: `/image-gallery/${id}/data`,
+      responseType: 'arraybuffer',
+    });
+    return toBuffer(data);
   }
 
   async getImage(id: number): Promise<ImageDetail> {

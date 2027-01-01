@@ -149,7 +149,9 @@ the tool call. With `UPLOAD_PUBLIC_URL` and `UPLOAD_SIGNING_KEY` set, the server
 more tool, `bookstack_uploads_create_url`. It returns a signed URL and a ready
 `curl -T` command, and the client PUTs the raw file to it. Images go to the gallery,
 everything else (PDFs, archives, ...) becomes a page attachment; the response contains the
-Markdown to embed or link the file.
+Markdown to embed or link the file, and `sha256`, the checksum of the file read back from
+BookStack. Compare it with the original before deleting that; it is `null` if BookStack
+could not return the file (older versions have no endpoint for image data).
 
 A URL works once, expires after `UPLOAD_URL_TTL_SECONDS`, and is bound to one page and
 filename. The route needs no bearer token, so only `/.mcp-upload/` has to be public and

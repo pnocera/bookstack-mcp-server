@@ -85,6 +85,7 @@ export class UploadTools {
       ],
       usage_patterns: [
         'Run the returned curl command with the local file; its JSON response carries `markdown`',
+        'Its `sha256` is the checksum of the file as stored in BookStack; compare it with the local file before deleting the original. Null means it could not be read back, not that the upload failed.',
         'Insert that `markdown` with bookstack_pages_edit or bookstack_pages_append to show an image or link a file in the text. Attachments are also listed on the page without it.',
       ],
       related_tools: [

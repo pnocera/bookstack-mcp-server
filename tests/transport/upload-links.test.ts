@@ -6,7 +6,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type Config, ConfigManager, loadHttpTransportConfig } from '../../src/config/manager';
@@ -38,6 +38,10 @@ const uploads: StoredUpload[] = [];
 const running: Server[] = [];
 let config: Config;
 let uploadStatus = 200;
+/** What BookStack serves back; undefined = the file cannot be read back. */
+let served: Buffer | undefined;
+let mangle = false;
+let unreadable = false;
 
 const bookstack = Bun.serve({
   port: 0,
@@ -45,6 +49,12 @@ const bookstack = Bun.serve({
   async fetch(request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (request.method === 'GET') {
+      if (served && path === '/api/image-gallery/7/data') {
+        return new Response(new Uint8Array(served), { headers: { 'content-type': 'image/png' } });
+      }
+      if (served && path === '/api/attachments/7') {
+        return Response.json({ id: 7, content: served.toString('base64') });
+      }
       return path === '/api/pages/5'
         ? Response.json({ id: 5, name: 'Page' })
         : Response.json({ error: { code: 404, message: 'Not found' } }, { status: 404 });
@@ -70,6 +80,10 @@ const bookstack = Bun.serve({
       bytes: Buffer.from(await file.arrayBuffer()),
       fields,
     });
+    served = mangle ? Buffer.from('mangled') : uploads.at(-1)?.bytes;
+    if (unreadable) {
+      served = undefined;
+    }
     return Response.json({ id: 7, name: fields.name, url: `${PUBLIC_URL}/uploads/${file.name}` });
   },
 });
@@ -100,6 +114,9 @@ beforeEach(() => {
   resetSharedRateLimiters();
   uploads.length = 0;
   uploadStatus = 200;
+  served = undefined;
+  mangle = false;
+  unreadable = false;
 });
 
 afterEach(async () => {
@@ -224,6 +241,27 @@ describe('uploading through a URL', () => {
       fields: { uploaded_to: '5', name: 'Bill 12.2026' },
     });
   });
+
+  // One file per test: every upload is three BookStack calls, and the rate limit is real.
+  it.each(['a.png', 'a.pdf'])(
+    'returns the checksum of %s as stored, not as sent',
+    async (filename) => {
+      const app = await start();
+      const sha = (data: Uint8Array | string) => createHash('sha256').update(data).digest('hex');
+      const bytes = randomBytes(4096);
+      const upload = async () => {
+        const { upload_url } = await app.createUrl({ uploaded_to: 5, filename });
+        const response = await app.put(upload_url, bytes);
+        expect(response.status).toBe(201);
+        return ((await response.json()) as { sha256: string | null }).sha256;
+      };
+      expect(await upload()).toBe(sha(bytes));
+      mangle = true;
+      expect(await upload()).toBe(sha('mangled'));
+      unreadable = true;
+      expect(await upload()).toBeNull();
+    }
+  );
 
   it('can attach an image as a file, but not put a PDF in the gallery', async () => {
     const app = await start();
